@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel do Meu Onze</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#4a0ea6">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src https://www.meuonze.app.br https://meuonze-homolog.up.railway.app http://127.0.0.1:8931; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header id="topo" hidden>
+  <div class="faixa">
+    <img src="logo.png" alt="Meu Onze" width="122" height="40">
+    <p id="estado" role="status"></p>
+    <button id="sair" class="discreto" type="button">Sair</button>
+  </div>
+  <nav id="abas" aria-label="Páginas do painel"></nav>
+</header>
+<p id="aviso-exemplo" hidden>Dados de exemplo. Nenhum número desta tela é real.</p>
+<main id="tela" tabindex="-1"></main>
+<div id="dica" role="presentation" hidden></div>
+<noscript>O painel precisa de JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
