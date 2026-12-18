@@ -8,10 +8,12 @@ export const pct = n => n == null ? '–' : `${nf1.format(n)}%`
 export const razao = (a, b) => a == null || !b ? null : Math.round(1000 * a / b) / 10
 const curto = n => n >= 10000 ? `${nf1.format(n / 1000)} mil` : nf.format(n)
 const horaBR = h => new Date(h).toLocaleTimeString('pt-BR', { hour: '2-digit', timeZone: 'America/Sao_Paulo' }).slice(0, 2) + 'h'
+/** 14h32, no horário de Brasília. */
+export const minutoBR = h => new Date(h).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).replace(':', 'h')
 export { horaBR }
 
 // largura do desenho perto da largura na tela: assim a letra não encolhe no celular
-const largura = () => innerWidth <= 480 ? 320 : innerWidth <= 860 ? innerWidth - 80 : 500
+const largura = largo => innerWidth <= 480 ? 320 : innerWidth <= 860 ? innerWidth - 80 : largo ? Math.min(1040, innerWidth - 80) : 500
 
 function teto(max) {
   if (max <= 4) return { topo: 4, passo: 1 }
@@ -22,7 +24,7 @@ function teto(max) {
 
 /** `textos` = quantas das primeiras colunas são texto (alinham à esquerda e quebram linha). */
 export const tabela = (cab, linhas, textos = 1) => `<div class="rola"><table${textos > 1 ? ' class="textos"' : ''}><thead><tr>${cab.map(c => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${linhas.map(l => `<tr>${l.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
-const verTabela = (cab, linhas) => `<details><summary>Ver em tabela</summary>${tabela(cab, linhas)}</details>`
+export const verTabela = (cab, linhas) => `<details><summary>Ver em tabela</summary>${tabela(cab, linhas)}</details>`
 
 /** Duas linhas dia a dia: o lançamento de agora (marca) e agosto (cinza). series: [{nome, cor, pontos: [{dia, v}]}] */
 export function linhas(titulo, texto, series, dias, rotulo = num) {
@@ -52,23 +54,51 @@ export function linhas(titulo, texto, series, dias, rotulo = num) {
 
 export const legenda = series => series.length < 2 ? '' : `<div class="legenda">${series.map(s => `<span><i style="background:${s.cor}"></i>${esc(s.nome)}</span>`).join('')}</div>`
 
-/** Colunas por hora. pontos: [{hora, v, extra}] */
-export function colunas(pontos, { nome, cor = 'var(--atual)', tinta = '', altura = 200, limite = null, rotulo = num, noEixo = curto, eixo = true }) {
-  const L = largura(), e = eixo ? 46 : 0, t = 14, b = 22, A = altura
-  const { topo, passo } = teto(Math.max(limite ?? 0, ...pontos.map(p => p.v ?? 0)))
-  const faixa = (L - e) / pontos.length, larg = Math.min(24, faixa - 4)
+/** Colunas no tempo (por hora ou por dia). pontos: [{x: rótulo do eixo, titulo: cabeça da dica, v, ref, extra}].
+ *  `ref` é o mesmo ponto em agosto: vira um traço cinza atravessando a coluna. */
+export function colunas(pontos, { nome, cor = 'var(--atual)', tinta = '', altura = 200, limite = null, rotulo = num, noEixo = curto, eixo = true, largo = false, refNome = 'Agosto' }) {
+  const L = largura(largo), e = eixo ? 46 : 0, t = 14, b = 22, A = altura, n = pontos.length
+  const { topo, passo } = teto(Math.max(limite ?? 0, ...pontos.flatMap(p => [p.v ?? 0, p.ref ?? 0])))
+  const faixa = (L - e) / n, larg = Math.max(1, Math.min(28, faixa - (faixa > 8 ? 4 : 1)))
   const y = v => t + (A - t - b) * (1 - v / topo)
   const cinza = tinta ? ` style="fill:${tinta}"` : ''
-  let g = ''
+  const cada = Math.max(1, Math.ceil(n / Math.max(1, Math.floor((L - e) / 46))))
+  let g = '', marcas = ''
   if (eixo) for (let v = 0; v <= topo; v += passo) g += `<line x1="${e}" x2="${L}" y1="${y(v)}" y2="${y(v)}" stroke="var(--linha)"/><text x="${e - 8}" y="${y(v) + 4}" text-anchor="end">${noEixo(v)}</text>`
   pontos.forEach((p, i) => {
-    const cx = e + faixa * i + faixa / 2, h = Math.max(0, y(0) - y(p.v ?? 0)), r = Math.min(4, h)
+    const cx = e + faixa * i + faixa / 2, h = Math.max(0, y(0) - y(p.v ?? 0)), r = Math.min(4, h, larg / 2)
     if (h > 0) g += `<path d="M${cx - larg / 2},${y(0)} v${-(h - r)} q0,${-r} ${r},${-r} h${larg - 2 * r} q${r},0 ${r},${r} v${h - r} z" fill="${cor}"/>`
-    if (i % 4 === 3) g += `<text x="${cx}" y="${A - 5}" text-anchor="middle"${cinza}>${horaBR(p.hora)}</text>`
-    g += `<rect x="${e + faixa * i}" y="0" width="${faixa}" height="${A - b}" fill="transparent" data-dica="${esc(`${horaBR(p.hora)}\n${nome}: ${rotulo(p.v)}${p.extra ? `\n${p.extra}` : ''}`)}"/>`
+    if (p.ref != null) marcas += `<line x1="${cx - larg / 2 - 2}" x2="${cx + larg / 2 + 2}" y1="${y(p.ref)}" y2="${y(p.ref)}" stroke="var(--cartao)" stroke-width="6" stroke-linecap="round"/><line x1="${cx - larg / 2 - 2}" x2="${cx + larg / 2 + 2}" y1="${y(p.ref)}" y2="${y(p.ref)}" stroke="var(--agosto)" stroke-width="3" stroke-linecap="round"/>`
+    if ((n - 1 - i) % cada === 0) g += `<text x="${cx}" y="${A - 5}" text-anchor="middle"${cinza}>${esc(p.x)}</text>`
   })
+  g += marcas
   if (limite != null) g += `<line x1="${e}" x2="${L}" y1="${y(limite)}" y2="${y(limite)}" stroke="var(--mudo)" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${L}" y="${y(limite) - 6}" text-anchor="end">limite ${rotulo(limite)}</text>`
-  return `<svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(nome)} por hora">${g}</svg>`
+  g += pontos.map((p, i) => `<rect x="${e + faixa * i}" y="0" width="${faixa}" height="${A - b}" fill="transparent" data-dica="${esc(`${p.titulo}\n${nome}: ${p.v == null ? '–' : rotulo(p.v)}${p.ref != null ? `\n${refNome}: ${rotulo(p.ref)}` : ''}${p.extra ? `\n${p.extra}` : ''}`)}"/>`).join('')
+  return `<svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(nome)}">${g}</svg>`
+}
+
+/** Uma medida minuto a minuto. pontos: [{t: hora ISO, v (null = sem leitura), extra}]. A linha quebra onde não há leitura. */
+export function tempo(pontos, { nome, limite = null, rotulo = num, noEixo = curto, altura = 170 }) {
+  const L = largura(), e = 46, d = 10, t = 14, b = 22, A = altura, n = pontos.length
+  const { topo, passo } = teto(Math.max(limite ?? 0, ...pontos.map(p => p.v ?? 0)))
+  const x = i => e + (L - e - d) * (n > 1 ? i / (n - 1) : 0)
+  const y = v => t + (A - t - b) * (1 - v / topo)
+  let g = ''
+  for (let v = 0; v <= topo; v += passo) g += `<line x1="${e}" x2="${L - d}" y1="${y(v)}" y2="${y(v)}" stroke="var(--linha)"/><text x="${e - 8}" y="${y(v) + 4}" text-anchor="end">${noEixo(v)}</text>`
+  pontos.forEach((p, i) => { if (new Date(p.t).getUTCMinutes() % 30 === 0 && x(i) > e + 18 && x(i) < L - d - 18) g += `<text x="${x(i)}" y="${A - 5}" text-anchor="middle">${minutoBR(p.t)}</text>` })
+  let trecho = []
+  const fecha = () => {
+    if (trecho.length === 1) g += `<circle cx="${trecho[0][0]}" cy="${trecho[0][1]}" r="2" fill="var(--atual)"/>`
+    else if (trecho.length) g += `<polyline points="${trecho.map(q => q.join(',')).join(' ')}" fill="none" stroke="var(--atual)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+    trecho = []
+  }
+  pontos.forEach((p, i) => p.v == null ? fecha() : trecho.push([x(i), y(p.v)]))
+  fecha()
+  if (limite != null) g += `<line x1="${e}" x2="${L - d}" y1="${y(limite)}" y2="${y(limite)}" stroke="var(--mudo)" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${L - d}" y="${y(limite) - 6}" text-anchor="end">limite ${rotulo(limite)}</text>`
+  g += `<line class="mira" y1="${t}" y2="${A - b}" stroke="var(--mudo)" visibility="hidden"/>`
+  const larg = (L - e - d) / Math.max(1, n - 1)
+  g += pontos.map((p, i) => `<rect x="${x(i) - larg / 2}" y="0" width="${larg}" height="${A - b}" fill="transparent" data-mira="${x(i)}" data-dica="${esc(`${minutoBR(p.t)}\n${nome}: ${p.v == null ? 'sem leitura' : rotulo(p.v)}${p.extra ? `\n${p.extra}` : ''}`)}"/>`).join('')
+  return `<svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(nome)}, minuto a minuto">${g}</svg>`
 }
 
 /** Barras deitadas; com `anterior`, cada linha leva a barra fina de agosto embaixo. itens: [{nome, atual, anterior}] */

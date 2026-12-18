@@ -1,5 +1,5 @@
-// O conteúdo de cada página: recebe os dados das rotas pedidas e devolve o HTML. Texto de fora sempre passa pelo esc().
-import { esc, num, dec, pct, razao, horaBR, linhas, colunas, barras, calor, tabela, legenda } from './graficos.js'
+// O conteúdo de cada página: recebe os dados das rotas pedidas e o filtro, e devolve o HTML. Texto de fora sempre passa pelo esc().
+import { esc, num, dec, pct, razao, horaBR, minutoBR, dataBR, linhas, colunas, tempo, barras, calor, tabela, legenda, verTabela } from './graficos.js'
 
 const CANAIS = {
   'Paid Social': 'Anúncio em rede social', 'Organic Social': 'Rede social, sem anúncio', 'Direct': 'Direto (digitou ou abriu o link)',
@@ -8,7 +8,15 @@ const CANAIS = {
   'Paid Other': 'Outros anúncios', 'Display': 'Anúncio em sites', 'Organic Shopping': 'Busca de compras',
 }
 const APARELHOS = { mobile: 'Celular', desktop: 'Computador', tablet: 'Tablet', 'smart tv': 'TV' }
-const PLATAFORMAS = { web: 'Site', app_ios: 'App no iPhone', app_android: 'App no Android', '(not set)': 'Antes da marcação' }
+const PLAT_GA = { app_ios: 'App do iPhone', app_android: 'App do Android', atalho_instalado: 'Atalho na tela inicial', site_celular: 'Site no celular', site_computador: 'Site no computador', web: 'Site', '(not set)': 'Sem marcação' }
+const CANAL_BAIXAR = { app_store: 'App Store (iPhone)', google_play: 'Google Play (Android)', atalho: 'Atalho na tela inicial', '(not set)': 'Sem marcação' }
+const EVENTOS_GA = {
+  login: 'Entrou na conta', sign_up: 'Concluiu o cadastro', tutorial_complete: 'Terminou o tutorial', liga_entrou: 'Entrou em uma liga', liga_criada: 'Criou uma liga',
+  elenco_fechado: 'Fechou o elenco', mercado_contratou: 'Contratou atleta', mercado_vendeu: 'Vendeu atleta', escalacao_salva: 'Salvou a escalação',
+  perfil_jogador_visto: 'Abriu o perfil de um atleta', convite_compartilhado: 'Compartilhou convite', resultado_compartilhado: 'Compartilhou resultado',
+  notificacao_ativada: 'Ligou os avisos', notificacao_desativada: 'Desligou os avisos', notificacao_clicada: 'Tocou em um aviso', ps5_inscrito: 'Inscreveu-se no PS5',
+  app_baixar: 'Clicou em baixar o app', liga_saiu: 'Saiu de uma liga', conta_excluida: 'Excluiu a conta', erro_visto: 'Viu uma tela de erro',
+}
 const traduz = (m, itens) => itens.map(i => ({ ...i, nome: m[i.nome] ?? i.nome }))
 
 const AGOSTO = { nome: 'Agosto', cor: 'var(--agosto)' }, AGORA = { nome: 'Agora', cor: 'var(--atual)' }
@@ -23,11 +31,14 @@ const lado = itens => `<div class="grade duas">${itens.filter(Boolean).join('')}
 const secao = (titulo, texto, corpo) => `<section>${titulo ? `<h2>${esc(titulo)}</h2>` : ''}${texto ? `<p>${esc(texto)}</p>` : ''}<div>${corpo}</div></section>`
 const cartao = (titulo, texto, corpo) => `<div class="cartao"><h3>${esc(titulo)}</h3>${texto ? `<p>${esc(texto)}</p>` : ''}${corpo}</div>`
 const nota = t => `<p class="nota">${esc(t)}</p>`
+/** O dia de Brasília (AAAA-MM-DD) de um instante. */
+const diaBR = iso => new Date(new Date(iso).getTime() - 3 * 3600000).toISOString().slice(0, 10)
+const sinal = (ok, texto) => ok == null ? esc(texto) : `<span class="sinal ${ok ? 'bom">●' : 'ruim">▲'}</span> ${esc(texto)}`
 
 /** Cartão de número já formatado. */
 const ficha = (nome, valor, sub, vazio = 'Ainda sem dado') => `<div class="cartao numero"><dt>${esc(nome)}</dt><dd${valor == null ? ' class="vazio"' : ''}>${esc(valor ?? vazio)}</dd>${sub ? `<dd class="ref">${sub}</dd>` : ''}</div>`
 
-/** Cartão comparado com agosto no mesmo momento; em taxa, a diferença sai em pontos. */
+/** Cartão comparado com agosto no mesmo trecho do lançamento; em taxa, a diferença sai em pontos. */
 function numero(nome, valor, { ref, taxa = false, sub = '', vazio } = {}) {
   const mostra = taxa ? pct : num
   const linhasRef = []
@@ -42,141 +53,254 @@ function numero(nome, valor, { ref, taxa = false, sub = '', vazio } = {}) {
 }
 
 function semVisitas(v) {
-  if (!v.ligado) return alerta('<b>O Google Analytics ainda não está ligado a este painel.</b> Falta criar a conta de leitura e colar a chave na Railway. Os números do app não dependem disso.')
-  if (v.erro) return alerta(`<b>Visitantes indisponíveis agora.</b> ${esc(v.erro)}`)
+  if (!v.ligado) return alerta('<b>O Google Analytics ainda não está ligado a este painel.</b> Falta criar a conta de leitura e colar a chave na Railway. Os números que vêm do app não dependem disso.')
+  if (v.erro) return alerta(`<b>Google Analytics indisponível agora.</b> ${esc(v.erro)}`)
   return ''
 }
 
-const pontos = (curva, campo, dias) => curva.filter(c => c.dia <= dias).map(c => ({ dia: c.dia, v: c[campo] }))
-const dupla = (titulo, texto, c, campo, dias) => linhas(titulo, texto, [{ ...AGORA, pontos: pontos(c.atual, campo, dias) }, { ...AGOSTO, pontos: pontos(c.anterior, campo, dias) }], dias)
-const janela = dia => dia <= 8 ? 10 : dia <= 16 ? 20 : 30
-const voltaD1 = r => numero('Voltam no dia seguinte', r.atual.pct_volta_d1, { taxa: true, ref: r.anterior.pct_volta_d1, vazio: 'Disponível a partir do dia 3' })
+/** "15/12 a 18/12, só contas criadas desde 15/12" */
+const quando = f => `${f.de === f.ate ? dataBR(f.de) : `${dataBR(f.de)} a ${dataBR(f.ate)}`}, ${f.todos ? 'todas as contas' : `só contas criadas desde ${dataBR(f.dia1)}`}`
+const semAgosto = f => f.de < f.dia1 ? nota(`Sem comparação com agosto: o período começa antes de ${dataBR(f.dia1)}, o dia 1 deste lançamento.`) : ''
 
-// ---------------------------------------------------------------- páginas
-
-function inicio([r, v]) {
-  const a = r.atual, b = r.anterior, ag = r.agora, t = v.total?.atual, u = v.total?.anterior
-  const horas = colunas(ag.por_hora.map(h => ({ hora: h.hora, v: h.ativos, extra: `Cadastros: ${num(h.cadastros)}` })), { nome: 'Pessoas', cor: '#c6f136', tinta: '#e6d9ff', altura: 130, eixo: false })
-  return cabeca(`Dia ${r.dia} do lançamento`, 'Cada número é comparado com agosto no mesmo dia e na mesma hora do lançamento. O dia 1 foi 18/08 em agosto e 15/12 agora.') +
-    `<div class="agora"><dl>
-      <div class="principal"><dt>Pessoas online agora</dt><dd>${num(ag.online)}</dd><dd class="sub">${ag.jogo_ao_vivo ? 'Tem jogo ao vivo' : 'Com conta, nos últimos 5 minutos'}</dd></div>
-      <div><dt>Cadastros hoje</dt><dd>${num(ag.cadastros_hoje)}</dd><dd class="sub">Ontem, até esta hora: ${num(ag.cadastros_ontem_ate_agora)}</dd></div>
-      <div><dt>Usaram hoje</dt><dd>${num(ag.ativos_hoje)}</dd><dd class="sub">Contas que abriram o app</dd></div></dl>
-      <figure><figcaption>Pessoas por hora, últimas 24 horas</figcaption>${horas}</figure></div>` +
-    secao('Acumulado do lançamento', '', grade([
-      numero('Visitantes', t?.visitantes, { ref: u?.visitantes, sub: t ? 'Até ontem' : '', vazio: v.ligado ? 'Ainda sem leitura' : 'Falta ligar o Google Analytics' }),
-      numero('Cadastros', a.cadastros, { ref: b.cadastros }),
-      numero('Times montados', a.times_montados, { sub: 'Sem comparação: em agosto era draft' }),
-      numero('Ligas com amigos', a.ligas, { ref: b.ligas })])) +
-    secao('Taxas', '', grade([
-      numero('Visitantes que se cadastram', t ? razao(a.cadastros_dias_fechados, t.visitantes) : null, { taxa: true, ref: u ? razao(b.cadastros_dias_fechados, u.visitantes) : null, vazio: 'Depende do Google Analytics' }),
-      numero('Cadastros que montam o time', a.pct_time_montado, { taxa: true, sub: 'Fecharam os 16 atletas' }),
-      voltaD1(r),
-      numero('Entram por convite', a.pct_convite, { taxa: true, ref: b.pct_convite, sub: 'Estão na liga de outra pessoa' })])) +
-    (t ? nota(NOTA_COOKIES) : semVisitas(v)) +
-    nota(`Somando tudo desde o começo, o app tem ${num(r.total.contas)} contas e ${num(r.total.ligas)} ligas com amigos.`)
+/** A série do período (por dia ou por hora) em colunas, com a marca de agosto quando houver. */
+function serie(titulo, texto, s, campo, nome, { largo = false, comRef = false } = {}) {
+  const porHora = s.por === 'hora'
+  const pts = s.pontos.map((p, i) => ({
+    x: porHora ? horaBR(p.hora) : dataBR(p.data), titulo: porHora ? horaBR(p.hora) : `${dataBR(p.data)} (dia ${p.dia})`,
+    v: p[campo], ref: comRef ? s.anterior[i] : undefined,
+  }))
+  const temRef = comRef && s.anterior.length > 0
+  const chave = temRef ? `<div class="legenda"><span><i style="background:var(--atual)"></i>Agora</span><span><i style="background:var(--agosto)"></i>Agosto, no mesmo dia do lançamento</span></div>` : ''
+  return cartao(titulo, texto, chave + colunas(pts, { nome, largo, altura: largo ? 240 : 200 }) +
+    verTabela([porHora ? 'Hora' : 'Dia', nome, ...(temRef ? ['Agosto'] : [])], pts.map(p => [p.x, num(p.v), ...(temRef ? [num(p.ref)] : [])])))
 }
 
-function aquisicao([v, d]) {
-  const topo = cabeca('De onde vem o público', 'Origem, anúncios e aparelho de quem visita o site e o app.')
-  const entrada = secao('Como as pessoas entram', 'Forma de login de quem se cadastrou neste lançamento.', cartao('Cadastros por forma de login', '', barras(d.entrada.map(e => ({ nome: e.nome, atual: e.n })))))
+const voltaD1 = r => numero('Voltam no dia seguinte', r.periodo.pct_volta_d1, { taxa: true, ref: r.anterior?.pct_volta_d1, vazio: 'Precisa de um dia fechado depois do cadastro' })
+
+// ---------------------------------------------------------------- início
+
+function inicio([r, v], f) {
+  const p = r.periodo, b = r.anterior, ag = r.agora, t = v.total?.atual
+  const horas = colunas(ag.por_hora.map(h => ({ x: horaBR(h.hora), titulo: horaBR(h.hora), v: h.ativos, extra: `Cadastros: ${num(h.cadastros)}` })), { nome: 'Pessoas', cor: '#c6f136', tinta: '#e6d9ff', altura: 130, eixo: false })
+  const conta = f.todos ? 'Com conta' : 'Com conta nova'
+  const umDia = r.serie.por === 'hora'
+  return cabeca(`Dia ${r.dia} do lançamento`, `Período: ${quando(f)}. A comparação é com agosto no mesmo trecho do lançamento (dia 1 em 18/08).`) +
+    `<div class="agora"><dl>
+      <div class="principal"><dt>Pessoas online agora</dt><dd>${num(ag.online)}</dd><dd class="sub">${ag.jogo_ao_vivo ? 'Tem jogo ao vivo' : `${conta}, nos últimos 5 minutos`}</dd></div>
+      <div><dt>Cadastros hoje</dt><dd>${num(ag.cadastros_hoje)}</dd><dd class="sub">Ontem, até esta hora: ${num(ag.cadastros_ontem_ate_agora)}</dd></div>
+      <div><dt>Usaram hoje</dt><dd>${num(ag.ativos_hoje)}</dd><dd class="sub">${f.todos ? 'Contas' : 'Contas novas'} que abriram o app</dd></div></dl>
+      <figure><figcaption>Pessoas por hora, últimas 24 horas</figcaption>${horas}</figure></div>` +
+    secao('No período', '', grade([
+      numero('Cadastros', p.cadastros, { ref: b?.cadastros }),
+      numero('Entraram na Liga do Mister', p.mister, { sub: p.pct_mister == null ? '' : `${pct(p.pct_mister)} dos cadastros do período` }),
+      numero('Times montados', p.times, { sub: 'Fecharam os 16 atletas' }),
+      numero('Ligas com amigos', p.ligas, { ref: b?.ligas })])) +
+    secao('', '', serie(umDia ? 'Cadastros por hora' : 'Cadastros por dia', umDia ? '' : 'O dia de hoje ainda está em andamento.', r.serie, 'cadastros', 'Cadastros', { largo: true, comRef: true })) +
+    secao('', '', lado([
+      serie(umDia ? 'Entraram na Liga do Mister, por hora' : 'Entraram na Liga do Mister, por dia', '', r.serie, 'mister', 'Pessoas'),
+      serie(umDia ? 'Times montados, por hora' : 'Times montados, por dia', 'Pessoas que fecharam os 16 atletas', r.serie, 'times', 'Pessoas')])) +
+    secao('Taxas', 'Das contas criadas no período, quantas chegaram a cada ponto até agora.', grade([
+      numero('Entram na Liga do Mister', p.pct_mister, { taxa: true }),
+      numero('Montam o time', p.pct_time, { taxa: true, sub: 'Fecharam os 16 atletas' }),
+      voltaD1(r),
+      numero('Entram por convite', p.pct_convite, { taxa: true, ref: b?.pct_convite, sub: 'Estão na liga de outra pessoa' })])) +
+    (t ? nota(`No site e no app, ${num(t.visitantes)} visitantes até ontem, segundo o Google Analytics${p.cadastros_ate_ontem != null ? `; ${pct(razao(p.cadastros_ate_ontem, t.visitantes))} viraram cadastro` : ''}. O detalhe está em Aquisição.`) : '') +
+    semAgosto(f)
+}
+
+// ---------------------------------------------------------------- eventos
+
+function eventos([e, v], f) {
+  const ev = Object.fromEntries(e.eventos.map(x => [x.nome, x]))
+  const ini = ev['Começaram o cadastro'].vezes, fim = ev['Concluíram o cadastro'].vezes
+  const grupos = [...new Set(e.eventos.map(x => x.grupo))]
+  const linhasEv = grupos.map(g => `<tr class="grupo"><th colspan="3" scope="colgroup">${esc(g)}</th></tr>` + e.eventos.filter(x => x.grupo === g).map(x =>
+    `<tr><td class="nome">${esc(x.nome)}${x.nota ? `<small>${esc(x.nota)}</small>` : ''}</td><td>${num(x.pessoas)}</td><td>${num(x.vezes)}</td></tr>`).join('')).join('')
+  const usou = e.plataformas.some(p => p.pessoas > 0)
+  const desde = e.plataformas_desde ? `Contado desde ${dataBR(diaBR(e.plataformas_desde))} às ${horaBR(e.plataformas_desde)}, quando esse registro entrou no ar.` : ''
+  const plataformas = !e.plataformas_desde
+    ? alerta('<b>Ainda sem registro de plataforma.</b> O app passa a anotar por onde cada conta entra quando esta versão for publicada. Nada do que aconteceu antes pode ser recuperado.')
+    : lado([
+      cartao('Contas que usaram cada plataforma', 'Uma conta que usa o app e o site conta nos dois', usou ? barras(e.plataformas.map(p => ({ nome: p.nome, atual: p.pessoas }))) : nota('Ninguém no período.')),
+      cartao('Usaram pela primeira vez', 'Primeiro acesso da conta naquela plataforma, dentro do período', usou ? barras(e.plataformas.map(p => ({ nome: p.nome, atual: p.novas }))) : nota('Ninguém no período.'))])
+
+  let ga = semVisitas(v)
+  if (!ga && !v.total?.atual) ga = alerta('O Google Analytics fecha os números no fim de cada dia. Este período ainda não tem um dia fechado.')
+  else if (!ga) {
+    const cols = ['app_ios', 'app_android', 'atalho_instalado', 'site_celular', 'site_computador']
+    const baixar = v.downloads.length
+      ? cartao('Cliques em baixar o app', 'Quem tocou no botão, por destino. Não é o número de instalações.', barras(v.downloads.map(d => ({ nome: CANAL_BAIXAR[d.canal] ?? d.canal, atual: d.vezes })), { rotulo: n => `${num(n)} ${n === 1 ? 'clique' : 'cliques'}` }))
+      : cartao('Cliques em baixar o app', '', nota('Nenhum clique no período.'))
+    ga = lado([baixar, v.plataformas.length ? cartao('Visitantes por plataforma', 'Com ou sem conta', barras(traduz(PLAT_GA, v.plataformas).map(p => ({ nome: p.nome, atual: p.n })))) : '']) +
+      `<div class="cartao espaco"><h3>Eventos marcados no site e no app</h3><p>Vezes que cada evento aconteceu, até ontem (${dataBR(v.de)} a ${dataBR(v.ate)}), e em qual plataforma.</p>${v.eventos.length
+        ? tabela(['Evento', 'Pessoas', 'Vezes', ...cols.map(c => PLAT_GA[c])], v.eventos.map(x => [EVENTOS_GA[x.evento] ?? x.evento, num(x.pessoas), num(x.vezes), ...cols.map(c => num(x.plataformas[c] ?? 0))]))
+        : nota('Nenhum evento no período.')}</div>` +
+      nota('O Google Analytics só conta quem aceita os cookies e inclui contas antigas, então estes números ficam abaixo dos do app e não seguem o filtro de contas novas.')
+  }
+
+  return cabeca('Eventos', `O que as pessoas fizeram no período: ${quando(f)}.`) +
+    grade([
+      numero('Concluíram o cadastro', fim, { sub: ini >= fim && ini > 0 ? `${pct(razao(fim, ini))} de ${num(ini)} que começaram` : '' }),
+      numero('Entraram na Liga do Mister', ev['Entraram na Liga do Mister'].pessoas),
+      numero('Fecharam o elenco', ev['Fecharam o elenco de 16'].pessoas),
+      numero('Usaram o app', ev['Usaram o app'].pessoas, { sub: 'Pessoas diferentes' })]) +
+    secao('Por onde entram', `App das lojas ou site, lido do aparelho de cada conta. ${desde}`, plataformas +
+      nota('Downloads: o número de instalações fica na App Store e no Google Play, e o painel não tem acesso a ele. O que dá para ver daqui é quem abriu o app das lojas pela primeira vez (acima) e os cliques nos botões de baixar (mais abaixo). O atalho instalado na tela inicial aparece junto com o site.')) +
+    secao('O que fizeram', 'Contado no banco do app. "Pessoas" são contas diferentes; "vezes" é o total de ações.',
+      `<div class="cartao"><div class="rola"><table class="eventos"><thead><tr><th scope="col">Evento</th><th scope="col">Pessoas</th><th scope="col">Vezes</th></tr></thead><tbody>${linhasEv}</tbody></table></div></div>` +
+      (ini < fim ? nota('"Começaram o cadastro" passou a ser contado quando esta versão entrou no ar, por isso ainda está abaixo dos concluídos.') : '')) +
+    secao('Como se cadastraram', '', cartao('Cadastros por forma de login', '', fim ? barras(e.entrada.map(x => ({ nome: x.nome, atual: x.n }))) : nota('Nenhum cadastro no período.'))) +
+    secao('Site e app, pelo Google Analytics', 'Eventos que o site e o app marcam, incluindo os que o banco não guarda (tutorial, compartilhamentos, cliques em baixar).', ga)
+}
+
+// ---------------------------------------------------------------- funil, retorno, ligas
+
+function funil([d], f) {
+  const p = d.funil, base = p[0].n
+  if (!base) return cabeca('Onde as pessoas param', `Contas criadas no período: ${quando(f)}.`) + alerta('Nenhuma conta criada neste período.')
+  const perdas = p.slice(1).map((x, i) => ({ de: p[i], para: x, saiu: p[i].n - x.n }))
+  const maior = perdas.filter(x => x.saiu > 0).sort((x, y) => y.saiu - x.saiu)[0]
+  return cabeca('Onde as pessoas param', `Contas criadas no período: ${quando(f)}. Cada passo conta só quem fez todos os anteriores.`) +
+    (maior ? `<p><strong>A maior perda está entre "${esc(maior.de.nome)}" e "${esc(maior.para.nome)}": ${num(maior.saiu)} de ${num(maior.de.n)} pessoas pararam aí.</strong></p>` : '') +
+    secao('', '', cartao('Do cadastro à volta', `${num(base)} contas criadas`, barras(p.map(x => ({ nome: x.nome, atual: x.n })), { rotulo: n => `${num(n)} (${pct(razao(n, base) ?? 0)})` }))) +
+    secao('', '', cartao('Quanto passa de cada etapa', '', tabela(['Etapa', 'Pessoas', 'Passaram da anterior', 'Pararam'], p.map((x, i) => [x.nome, num(x.n), i ? pct(razao(x.n, p[i - 1].n)) : '–', i ? num(p[i - 1].n - x.n) : '–'])))) +
+    nota('Quem se cadastrou hoje ainda não teve chance de voltar em outro dia. Sem comparação com agosto: lá o time vinha do draft, com outros passos.')
+}
+
+function retorno([d, r], f) {
+  const { dias, atual, anterior } = d.retorno
+  return cabeca('Quem volta', `Uma pessoa voltou quando abriu o app naquele dia, contado a partir do dia do cadastro. Período: ${quando(f)}.`) +
+    grade([voltaD1(r), numero('Voltam 7 dias depois', r.periodo.pct_volta_d7, { taxa: true, ref: r.anterior?.pct_volta_d7, vazio: 'Precisa de 7 dias fechados depois do cadastro' }),
+      numero('Usaram o app no período', r.periodo.ativos, { sub: 'Pessoas diferentes' })], 'tres') +
+    secao('', '', serie(r.serie.por === 'hora' ? 'Pessoas que usaram o app, por hora' : 'Pessoas que usaram o app, por dia', '', r.serie, 'ativos', 'Pessoas', { largo: true })) +
+    secao('', '', cartao('Cadastros do período', 'Uma linha por dia de cadastro. O traço marca dia que ainda não acabou.', calor([...atual].reverse(), dias))) +
+    (anterior.length ? secao('', '', cartao('Agosto', 'A mesma conta para o mesmo trecho do lançamento de agosto.', calor(anterior, dias))) : semAgosto(f))
+}
+
+function ligas([d, r], f) {
+  const l = d.ligas, p = r.periodo, b = r.anterior
+  return cabeca('Ligas e convites', `Só ligas com amigos. A liga própria de cada pessoa no Mister e as ligas de treino ficam de fora. Período: ${quando(f)}.`) +
+    grade([numero('Ligas com amigos criadas', p.ligas, { ref: b?.ligas }),
+      numero('Aceitaram um convite', p.convites, { ref: b?.convites, sub: 'Entraram na liga de outra pessoa' }),
+      numero('Cadastros que entram por convite', p.pct_convite, { taxa: true, ref: b?.pct_convite }),
+      ficha('Aceites por criador de liga', l.convidados_por_criador == null ? null : dec(l.convidados_por_criador), 'Acima de 1, cada criador traz mais de uma pessoa')]) +
+    secao('', '', lado([
+      cartao('Tamanho das ligas criadas', l.media_pessoas == null ? '' : `Média de ${dec(l.media_pessoas)} pessoas por liga`, l.criadas ? barras(l.tamanhos.map(t => ({ nome: t.nome, atual: t.n }))) : nota('Nenhuma liga com amigos criada no período.')),
+      r.serie.por === 'dia' && serie('Ligas criadas por dia', '', r.serie, 'ligas', 'Ligas')]))
+}
+
+// ---------------------------------------------------------------- servidor
+
+function servidor([s]) {
+  const a = s.agora, lim = s.limites, m = s.minutos
+  const seg = ms => ms == null ? '–' : `${dec(ms / 1000)} s`
+  const mb = n => n == null ? '–' : n >= 1024 ? `${dec(n / 1024)} GB` : `${num(n)} MB`
+  const ha = t => t == null ? 'Sem sinal' : t < 90 ? 'Há menos de 2 min' : t < 5400 ? `Há ${num(Math.round(t / 60))} min` : t < 172800 ? `Há ${num(Math.round(t / 3600))} h` : `Há ${num(Math.round(t / 86400))} dias`
+  const quandoBR = iso => `${dataBR(diaBR(iso))} às ${minutoBR(iso)}`
+  const u15 = m.slice(-15), soma = (l, k) => l.reduce((t, x) => t + (x[k] ?? 0), 0)
+  const ped15 = soma(u15, 'pedidos'), err15 = soma(u15, 'erros'), rec15 = soma(u15, 'recusados')
+  const p95s = m.slice(-5).map(x => x.p95_ms).filter(x => x != null), p95 = p95s.length ? Math.max(...p95s) : null
+  const ultimo = m.findLast(x => x.pedidos > 0), pico = m.reduce((t, x) => Math.max(t, x.pedidos), 0)
+  const atrasadas = s.tarefas.filter(t => t.ok === false)
+  const cheio = a.nucleos_limite ? a.nucleos_em_uso / a.nucleos_limite : 0
+  const problemas = [
+    !a.processos && 'nenhum processo do app respondeu nos últimos minutos',
+    p95 != null && p95 > lim.p95_ms && `o tempo de resposta passou do limite (${seg(p95)})`,
+    ped15 > 0 && rec15 / ped15 > lim.pct_recusados / 100 && `${num(rec15)} pedidos foram recusados por lotação`,
+    ped15 > 0 && err15 / ped15 > .01 && `${num(err15)} pedidos deram erro`,
+    cheio > 1 && 'o processador passou do limite de uso',
+    atrasadas.length && `${atrasadas.map(t => t.nome.toLowerCase()).join(' e ')} com atraso`,
+  ].filter(Boolean)
+  const frase = problemas.length ? `Atenção nos últimos 15 minutos: ${problemas.join('; ')}.` : s.minuto_ligado ? 'Tudo dentro do limite nos últimos 15 minutos.' : 'Sem alerta agora. O minuto a minuto ainda não começou a ser gravado.'
+  const minuto = (titulo, texto, campo, nome, opt = {}) => cartao(titulo, texto, tempo(m.map(x => ({ t: x.min, v: opt.valor ? opt.valor(x) : x[campo], extra: opt.extra?.(x) })), { nome, ...opt }))
+  const b = s.banco
+
+  return cabeca('Servidor', frase) +
+    grade([
+      ficha('Pedidos por minuto', ultimo ? num(ultimo.pedidos) : null, ultimo ? `Às ${minutoBR(ultimo.min)}. Pico em 2 horas: ${num(pico)}` : '', s.minuto_ligado ? 'Sem pedidos em 2 horas' : 'Começa após a publicação'),
+      ficha('Tempo de resposta', p95 == null ? null : seg(p95), `${sinal(p95 == null ? null : p95 <= lim.p95_ms, `Limite: ${seg(lim.p95_ms)}`)}<br>95% dos pedidos, últimos 5 minutos`, 'Sem pedidos agora'),
+      ficha('Erros', num(err15), `${sinal(ped15 ? err15 / ped15 <= .01 : null, ped15 ? `${err15 && err15 / ped15 < .001 ? 'Menos de 0,1%' : pct(razao(err15, ped15))} de ${num(ped15)} pedidos` : 'Sem pedidos')}<br>Últimos 15 minutos`),
+      ficha('Recusados por lotação', num(rec15), `${sinal(ped15 ? rec15 / ped15 <= lim.pct_recusados / 100 : null, `Limite: ${pct(lim.pct_recusados)} dos pedidos`)}<br>Últimos 15 minutos`),
+      ficha('Processador', a.processos ? pct(Math.round(cheio * lim.pct_nucleos)) : null, `${sinal(a.processos ? cheio <= 1 : null, `Limite: ${pct(lim.pct_nucleos)}`)}<br>${dec(a.nucleos_em_uso)} de ${num(a.processos)} núcleos em uso`, 'Sem sinal'),
+      ficha('Memória', a.memoria_mb ? mb(a.memoria_mb) : null, a.memoria_limite_mb ? `${pct(razao(a.memoria_mb, a.memoria_limite_mb))} de ${mb(a.memoria_limite_mb)}` : 'Em uso pelo app', 'Sem sinal'),
+      ficha('Pessoas online', num(a.online), a.jogo_ao_vivo ? 'Tem jogo ao vivo' : 'Todas as contas, últimos 5 minutos'),
+      ficha('Conexões com o banco', b.conexoes == null ? null : num(b.conexoes), b.max_conexoes ? `${sinal(b.conexoes / b.max_conexoes < .8, `${pct(razao(b.conexoes, b.max_conexoes))} de ${num(b.max_conexoes)}`)}` : '', 'Sem leitura')]) +
+    secao('Minuto a minuto', `Últimas 2 horas. Cada minuto aparece ${s.atraso_min} minutos depois de acabar, quando todos os processos já entregaram a contagem.`,
+      (s.minuto_ligado ? '' : alerta('<b>O minuto a minuto ainda não tem dados.</b> Ele começa a ser gravado quando esta versão for publicada. Até lá, use a hora a hora, mais abaixo.')) +
+      lado([
+        minuto('Pedidos por minuto', 'Cada tela aberta faz alguns pedidos ao servidor', 'pedidos', 'Pedidos'),
+        minuto('Tempo de resposta', '95% dos pedidos responderam em até', 'p95_ms', 'Tempo', { limite: lim.p95_ms, rotulo: seg, noEixo: seg }),
+        minuto('Falhas por minuto', 'Erros do servidor mais pedidos recusados por lotação', '', 'Falhas', { valor: x => x.pedidos || x.erros || x.recusados ? x.erros + x.recusados : s.minuto_ligado ? 0 : null, extra: x => `Erros: ${num(x.erros)}\nRecusados: ${num(x.recusados)}` }),
+        minuto('Processador', 'Núcleos em uso, somando todos os processos', 'nucleos', 'Núcleos', { limite: a.nucleos_limite || null, rotulo: dec, noEixo: dec })]) +
+      `<details><summary>Ver minuto a minuto em tabela</summary>${tabela(['Minuto', 'Pedidos', 'Tempo (95%)', 'Erros', 'Recusados', 'Núcleos', 'Memória'], [...m].reverse().map(x => [minutoBR(x.min), num(x.pedidos), seg(x.p95_ms), num(x.erros), num(x.recusados), dec(x.nucleos), mb(x.memoria_mb)]))}</details>`) +
+    secao('Últimas 24 horas', '', lado([
+      cartao('Tempo de resposta por hora', '95% dos pedidos responderam em até', colunas(s.horas.map(h => ({ x: horaBR(h.hora), titulo: horaBR(h.hora), v: h.p95_ms ?? 0 })), { nome: 'Tempo', limite: lim.p95_ms, rotulo: seg, noEixo: seg })),
+      cartao('Pedidos por hora', '', colunas(s.horas.map(h => ({ x: horaBR(h.hora), titulo: horaBR(h.hora), v: h.pedidos, extra: `Erros: ${num(h.erros)}\nRecusados: ${num(h.recusados)}` })), { nome: 'Pedidos' }))]) +
+      `<details><summary>Ver hora a hora em tabela</summary>${tabela(['Hora', 'Pedidos', 'Tempo (95%)', 'Erros', 'Recusados', 'Pedidos inválidos'], [...s.horas].reverse().map(h => [horaBR(h.hora), num(h.pedidos), seg(h.p95_ms), num(h.erros), num(h.recusados), num(h.c4xx)]))}</details>`) +
+    secao('Tarefas automáticas e banco', '', lado([
+      cartao('Tarefas automáticas', 'Quando cada uma rodou pela última vez', `<div class="rola"><table><thead><tr><th scope="col">Tarefa</th><th scope="col">Última vez</th><th scope="col">Situação</th></tr></thead><tbody>${s.tarefas.map(t =>
+        `<tr><td>${esc(t.nome)}</td><td>${esc(ha(t.ha_s))}</td><td>${t.ok == null ? '–' : sinal(t.ok, t.ok ? 'Em dia' : 'Atrasada')}</td></tr>`).join('')}</tbody></table></div>`),
+      cartao('Banco de dados', '', tabela(['Medida', 'Agora'], [['Tamanho', mb(b.tamanho_mb == null ? null : Math.round(b.tamanho_mb))], ['Conexões abertas', b.conexoes == null ? '–' : `${num(b.conexoes)} de ${num(b.max_conexoes)}`],
+        ['Leituras atendidas pela memória', b.cache_pct == null ? '–' : pct(b.cache_pct)]]) + nota('Quanto mais perto de 100% nas leituras pela memória, menos o banco precisa ir ao disco.'))])) +
+    secao('Rotas', 'Cada rota é um tipo de pedido ao servidor. Códigos e nomes de pessoas no endereço aparecem como ":x".', lado([
+      cartao('Mais lentas na última hora', 'Com pelo menos 20 pedidos', s.rotas_lentas.length ? tabela(['Rota', 'Pedidos', 'Tempo (95%)', 'Média'], s.rotas_lentas.map(x => [x.rota, num(x.n), seg(x.p95_ms), seg(x.ms_medio)])) : nota('Sem medida na última hora.')),
+      cartao('Com erro em 24 horas', '', s.rotas_erro.length ? tabela(['Rota', 'Código', 'Vezes', 'Última'], s.rotas_erro.map(x => [x.rota, x.codigo, num(x.n), quandoBR(x.ultima)])) : nota('Nenhum erro do servidor em 24 horas.'))])) +
+    nota(`${num(a.copias)} ${a.copias === 1 ? 'cópia' : 'cópias'} do app no ar, com ${num(a.processos)} ${a.processos === 1 ? 'processo' : 'processos'}${a.versao ? `. Versão ${a.versao}` : ''}${a.no_ar_desde ? `, no ar desde ${quandoBR(a.no_ar_desde)}` : ''}. Esta página não usa o filtro de período e atualiza a cada 30 segundos.`)
+}
+
+// ---------------------------------------------------------------- aquisição e agosto x agora
+
+function aquisicao([v, e], f) {
+  const topo = cabeca('De onde vem o público', `Origem, anúncios e aparelho de quem visita o site e o app. Período: ${quando(f).split(',')[0]}, sempre até ontem.`)
+  const entrada = secao('Como as pessoas entram', 'Forma de login de quem se cadastrou no período.', cartao('Cadastros por forma de login', '', barras(e.entrada.map(x => ({ nome: x.nome, atual: x.n })))))
   if (!v.ligado || v.erro) return topo + semVisitas(v) + entrada
   const t = v.total.atual, u = v.total.anterior
-  if (!t) return topo + alerta('O Google Analytics fecha os números no fim de cada dia. A primeira leitura aparece no dia 2.') + entrada
+  if (!t) return topo + alerta('O Google Analytics fecha os números no fim de cada dia. Este período ainda não tem um dia fechado.') + entrada
   const emParte = itens => {
     const soma = k => itens.reduce((s, i) => s + i[k], 0), sa = soma('atual'), sb = soma('anterior')
     return itens.map(i => ({ nome: i.nome, atual: razao(i.atual, sa) ?? 0, anterior: razao(i.anterior, sb) ?? 0 })).filter(i => i.atual >= .5 || i.anterior >= .5)
   }
-  const partes = (titulo, itens) => cartao(titulo, '', legenda([AGORA, AGOSTO]) + barras(emParte(itens), { rotulo: pct, comparar: true }))
+  const partes = (titulo, itens) => cartao(titulo, '', (u ? legenda([AGORA, AGOSTO]) : '') + barras(emParte(itens), { rotulo: pct, comparar: !!u }))
   const semNome = c => /^\((not set|direct|referral|organic)\)$/.test(c)
   return topo + grade([
     numero('No site ou no app agora', v.no_site_30min, { sub: 'Últimos 30 minutos, com ou sem conta' }),
     numero('Visitantes', t.visitantes, { ref: u?.visitantes, sub: 'Até ontem' }),
     numero('Visitas', t.visitas, { ref: u?.visitas, sub: 'Até ontem. A mesma pessoa pode visitar várias vezes' })], 'tres') + nota(NOTA_COOKIES) +
-    secao('Origem e aparelho', 'Parte do público de cada lançamento, nos mesmos dias. Em porcentagem, porque o aviso de cookies mudou o total.',
+    secao('Origem e aparelho', 'Parte do público, em porcentagem, porque o aviso de cookies mudou o total.',
       lado([partes('Por onde chegaram', traduz(CANAIS, v.canais)), partes('Aparelho', traduz(APARELHOS, v.aparelhos))])) +
-    secao('Anúncios e links', 'As 15 origens com mais visitas neste lançamento. "Sem campanha" é link sem a marcação de campanha.',
+    secao('Anúncios e links', 'As 15 origens com mais visitas no período. "Sem campanha" é link sem a marcação de campanha.',
       cartao('Visitas por campanha', '', tabela(['Origem', 'Campanha', 'Visitas', 'Visitantes'], v.campanhas.map(c => [c.origem, semNome(c.campanha) ? 'Sem campanha' : c.campanha, num(c.visitas), num(c.visitantes)]), 2))) +
-    (v.plataformas.length || v.telas.length ? secao('', '', lado([
-      v.plataformas.length && cartao('Site ou app', 'Visitantes deste lançamento', barras(traduz(PLATAFORMAS, v.plataformas).map(p => ({ nome: p.nome, atual: p.n })))),
-      v.telas.length && cartao('Telas mais vistas', 'Vezes que cada tela foi aberta', barras(v.telas.slice(0, 10).map(p => ({ nome: p.nome, atual: p.n }))))])) : '') + entrada
+    (v.telas.length ? secao('', '', cartao('Telas mais vistas', 'Vezes que cada tela foi aberta', barras(v.telas.slice(0, 10).map(p => ({ nome: p.nome, atual: p.n }))))) : '') + entrada
 }
 
-function funil([d, v]) {
-  const f = d.funil, base = f[0].n
-  const perdas = f.slice(1).map((p, i) => ({ de: f[i], para: p, saiu: f[i].n - p.n }))
-  const maior = perdas.filter(p => p.saiu > 0).sort((x, y) => y.saiu - x.saiu)[0]
-  return cabeca('Onde as pessoas param', 'Contas criadas neste lançamento. Cada passo conta só quem fez todos os anteriores.') +
-    (maior ? `<p><strong>A maior perda está entre "${esc(maior.de.nome)}" e "${esc(maior.para.nome)}": ${num(maior.saiu)} de ${num(maior.de.n)} pessoas pararam aí.</strong></p>` : '') +
-    secao('', '', cartao('Do cadastro à volta', `${num(base)} contas criadas`, barras(f.map(p => ({ nome: p.nome, atual: p.n })), { rotulo: n => `${num(n)} (${pct(razao(n, base) ?? 0)})` }))) +
-    secao('', '', cartao('Quanto passa de cada etapa', '', tabela(['Etapa', 'Pessoas', 'Passaram da anterior', 'Pararam'], f.map((p, i) => [p.nome, num(p.n), i ? pct(razao(p.n, f[i - 1].n)) : '–', i ? num(f[i - 1].n - p.n) : '–'])))) +
-    (v.total?.atual ? nota(`Antes do cadastro, ${num(v.total.atual.visitantes)} visitantes passaram pelo site ou app até ontem. Esse número vem do Google Analytics, que só conta quem aceita os cookies, por isso não entra no funil.`) : '') +
-    nota('Quem se cadastrou hoje ainda não teve chance de voltar em outro dia. Sem comparação com agosto: lá o time vinha do draft, com outros passos.')
-}
+const pontos = (curva, campo, dias) => curva.filter(c => c.dia <= dias).map(c => ({ dia: c.dia, v: c[campo] }))
+const dupla = (titulo, texto, c, campo, dias) => linhas(titulo, texto, [{ ...AGORA, pontos: pontos(c.atual, campo, dias) }, { ...AGOSTO, pontos: pontos(c.anterior, campo, dias) }], dias)
+const janela = dia => dia <= 8 ? 10 : dia <= 16 ? 20 : 30
 
-function retorno([d, r]) {
-  const { dias, atual, anterior } = d.retorno
-  return cabeca('Quem volta', 'Uma pessoa voltou quando abriu o app naquele dia, contado a partir do dia do cadastro.') +
-    grade([voltaD1(r), numero('Voltam 7 dias depois', r.atual.pct_volta_d7, { taxa: true, ref: r.anterior.pct_volta_d7, vazio: 'Disponível a partir do dia 9' })], 'duas') +
-    secao('', '', cartao('Este lançamento', 'Uma linha por dia de cadastro. O traço marca dia que ainda não acabou.', calor([...atual].reverse(), dias))) +
-    secao('', '', cartao('Agosto', 'A mesma conta para os 30 primeiros dias.', calor(anterior, dias)))
-}
-
-function ligas([d, r]) {
-  const l = d.ligas
-  return cabeca('Ligas e convites', 'Só ligas com amigos. A liga própria de cada pessoa no Mister e as ligas de treino ficam de fora.') +
-    grade([numero('Ligas com amigos', r.atual.ligas, { ref: r.anterior.ligas }),
-      numero('Entram por convite', r.atual.pct_convite, { taxa: true, ref: r.anterior.pct_convite, sub: `${num(r.atual.convite)} dos cadastros novos` }),
-      numero('Aceitaram um convite', l.entraram_por_convite, { sub: 'Contas novas e antigas' }),
-      ficha('Aceites por criador de liga', l.convidados_por_criador == null ? null : dec(l.convidados_por_criador), 'Acima de 1, cada criador traz mais de uma pessoa')]) +
-    secao('', '', lado([
-      cartao('Tamanho das ligas novas', l.media_pessoas == null ? '' : `Média de ${dec(l.media_pessoas)} pessoas por liga`, l.criadas ? barras(l.tamanhos.map(t => ({ nome: t.nome, atual: t.n }))) : nota('Nenhuma liga com amigos criada ainda.')),
-      dupla('Ligas criadas por dia', '', d.curvas, 'ligas', janela(d.dia))]))
-}
-
-function comparacao([d, v, r]) {
-  const dias = janela(d.dia)
-  const soma = c => c.map(x => ({ dia: x.dia, cadastros: c.filter(y => y.dia <= x.dia).reduce((s, y) => s + y.cadastros, 0) }))
+function comparacao([c, v]) {
+  const dias = janela(c.dia), a = c.atual, b = c.anterior
+  const soma = l => l.map(x => ({ dia: x.dia, cadastros: l.filter(y => y.dia <= x.dia).reduce((s, y) => s + y.cadastros, 0) }))
   const temVisitas = !!v.curvas?.atual.length
-  return cabeca('Agosto x agora', `Os dois lançamentos dia a dia, alinhados pelo dia 1. Hoje é o dia ${d.dia} e ainda não acabou: o último ponto de agora vai crescer.`) +
-    lado([dupla('Cadastros por dia', '', d.curvas, 'cadastros', dias),
-      dupla('Cadastros somados', 'Total desde o dia 1', { atual: soma(d.curvas.atual), anterior: soma(d.curvas.anterior) }, 'cadastros', dias),
-      dupla('Pessoas que usaram por dia', 'Inclui contas antigas', d.curvas, 'ativos', dias),
+  return cabeca('Agosto x agora', `Os dois lançamentos dia a dia, alinhados pelo dia 1 (18/08 e 15/12). Hoje é o dia ${c.dia} e ainda não acabou: o último ponto de agora vai crescer. Esta página é só comparação e não usa o filtro de período.`) +
+    lado([dupla('Cadastros por dia', '', c.curvas, 'cadastros', dias),
+      dupla('Cadastros somados', 'Total desde o dia 1', { atual: soma(c.curvas.atual), anterior: soma(c.curvas.anterior) }, 'cadastros', dias),
+      dupla('Pessoas que usaram por dia', 'Só contas de cada lançamento', c.curvas, 'ativos', dias),
       temVisitas && dupla('Visitantes por dia', 'Até ontem', v.curvas, 'visitantes', dias)]) +
     (temVisitas ? nota(NOTA_COOKIES) : semVisitas(v)) +
-    secao('', '', cartao('Lado a lado', `Até o mesmo momento do dia ${d.dia}`, tabela(['', 'Agosto', 'Agora'], [
-      ['Cadastros', num(r.anterior.cadastros), num(r.atual.cadastros)], ['Ligas com amigos', num(r.anterior.ligas), num(r.atual.ligas)],
-      ['Entram por convite', pct(r.anterior.pct_convite), pct(r.atual.pct_convite)], ['Voltam no dia seguinte', pct(r.anterior.pct_volta_d1), pct(r.atual.pct_volta_d1)]]))) +
+    secao('', '', cartao('Lado a lado', `Até o mesmo momento do dia ${c.dia}`, tabela(['', 'Agosto', 'Agora'], [
+      ['Cadastros', num(b.cadastros), num(a.cadastros)], ['Ligas com amigos', num(b.ligas), num(a.ligas)], ['Convites aceitos', num(b.convites), num(a.convites)],
+      ['Entram por convite', pct(b.pct_convite), pct(a.pct_convite)], ['Voltam no dia seguinte', pct(b.pct_volta_d1), pct(a.pct_volta_d1)]]))) +
     nota('Em agosto o time vinha do draft; agora é por orçamento, no Brasileirão. Contas excluídas depois não entram em nenhum dos dois.')
 }
 
-function saude([s]) {
-  const soma = k => s.horas.reduce((t, h) => t + h[k], 0), erros = soma('erros'), recusados = soma('recusados'), pedidos = soma('pedidos')
-  const ultima = s.horas.findLast(h => h.pedidos > 0), lentas = s.horas.filter(h => h.p95_ms > s.limite_p95_ms).length
-  const seg = ms => ms == null ? '–' : `${dec(ms / 1000)} s`
-  const frase = !pedidos ? 'Sem pedidos nas últimas 24 horas.'
-    : lentas ? `O app ficou lento em ${lentas} das últimas 24 horas.`
-      : erros + recusados > pedidos * .01 ? 'O app respondeu rápido, mas mais de 1% dos pedidos falhou.'
-        : 'O app respondeu dentro do limite nas últimas 24 horas.'
-  const emDia = s.coletor_s != null && s.coletor_s < 120
-  return cabeca('Saúde do app', frase) + grade([
-    ficha('Tempo de resposta', ultima?.p95_ms == null ? null : seg(ultima.p95_ms), '95% dos pedidos da última hora responderam em até esse tempo'),
-    numero('Erros em 24 horas', erros, { sub: `${erros && erros / pedidos < .001 ? 'Menos de 0,1%' : pct(razao(erros, pedidos) ?? 0)} de ${num(pedidos)} pedidos` }),
-    numero('Recusados por lotação', recusados, { sub: 'Pedidos, em 24 horas' }),
-    ficha('Dados dos jogos', s.coletor_s == null ? null : emDia ? 'Em dia' : `Há ${num(Math.round(s.coletor_s / 60))} min`, emDia ? 'Atualizados há menos de 2 minutos' : 'Tempo desde a última atualização', 'Sem sinal')]) +
-    secao('', '', lado([
-      cartao('Tempo de resposta por hora', '95% dos pedidos responderam em até', colunas(s.horas.map(h => ({ hora: h.hora, v: h.p95_ms ?? 0 })), { nome: 'Tempo', limite: s.limite_p95_ms, rotulo: seg, noEixo: seg })),
-      cartao('Pedidos por hora', 'Cada tela aberta faz alguns pedidos ao servidor', colunas(s.horas.map(h => ({ hora: h.hora, v: h.pedidos, extra: `Erros: ${num(h.erros)}` })), { nome: 'Pedidos' }))])) +
-    secao('', '', cartao('Servidor', `${num(s.copias)} ${s.copias === 1 ? 'cópia' : 'cópias'} do app no ar, com ${num(s.processos)} ${s.processos === 1 ? 'processo' : 'processos'}`,
-      `<details><summary>Ver hora a hora</summary>${tabela(['Hora', 'Pedidos', 'Tempo (95%)', 'Erros', 'Recusados'], s.horas.map(h => [horaBR(h.hora), num(h.pedidos), seg(h.p95_ms), num(h.erros), num(h.recusados)]))}</details>`))
-}
-
+// `filtro: false` = a página ignora o período escolhido; `cada` = segundos entre uma leitura e outra
 export const PAGINAS = {
-  inicio: { nome: 'Início', rotas: ['resumo', 'visitantes'], tela: inicio },
-  aquisicao: { nome: 'Aquisição', rotas: ['visitantes', 'detalhe'], tela: aquisicao },
-  funil: { nome: 'Funil', rotas: ['detalhe', 'visitantes'], tela: funil },
-  retorno: { nome: 'Retorno', rotas: ['detalhe', 'resumo'], tela: retorno },
-  ligas: { nome: 'Ligas e convites', rotas: ['detalhe', 'resumo'], tela: ligas },
-  comparacao: { nome: 'Agosto x agora', rotas: ['detalhe', 'visitantes', 'resumo'], tela: comparacao },
-  saude: { nome: 'Saúde do app', rotas: ['saude'], tela: saude },
+  inicio: { nome: 'Início', rotas: ['resumo', 'visitantes'], tela: inicio, filtro: true },
+  eventos: { nome: 'Eventos', rotas: ['eventos', 'visitantes'], tela: eventos, filtro: true },
+  funil: { nome: 'Funil', rotas: ['detalhe'], tela: funil, filtro: true },
+  retorno: { nome: 'Retorno', rotas: ['detalhe', 'resumo'], tela: retorno, filtro: true },
+  ligas: { nome: 'Ligas e convites', rotas: ['detalhe', 'resumo'], tela: ligas, filtro: true },
+  servidor: { nome: 'Servidor', rotas: ['servidor'], tela: servidor, filtro: false, cada: 30 },
+  aquisicao: { nome: 'Aquisição', rotas: ['visitantes', 'eventos'], tela: aquisicao, filtro: true },
+  comparacao: { nome: 'Agosto x agora', rotas: ['comparacao', 'visitantes'], tela: comparacao, filtro: false },
 }

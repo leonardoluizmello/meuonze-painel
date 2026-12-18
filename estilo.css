@@ -34,7 +34,18 @@ main:focus { outline: none; }
 #abas a[aria-current] { color: #fff; border-color: var(--lima); }
 #aviso-exemplo { background: var(--lima); color: #16112b; font-weight: 700; text-align: center; padding: 8px 16px; }
 
-main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+#barra { max-width: 1120px; margin: 0 auto; padding: 16px 20px 0; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; font-size: 14px; }
+.presets { display: flex; background: var(--cartao); border: 1px solid var(--linha); border-radius: 10px; padding: 3px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.presets a { padding: 6px 12px; border-radius: 7px; color: var(--texto); text-decoration: none; font-weight: 600; white-space: nowrap; min-height: 36px; display: flex; align-items: center; }
+.presets a:hover { color: var(--tinta); }
+.presets a[aria-current] { background: var(--marca); color: #fff; }
+#barra label { display: flex; align-items: center; gap: 6px; color: var(--texto); }
+#barra input[type=date] { padding: 6px 8px; border: 1px solid var(--linha); border-radius: 8px; background: var(--cartao); color: var(--tinta); min-height: 36px; font-variant-numeric: tabular-nums; }
+#barra .chave { margin-left: auto; font-weight: 600; color: var(--tinta); cursor: pointer; }
+#barra .chave input { width: 18px; height: 18px; accent-color: var(--atual); cursor: pointer; }
+
+main { max-width: 1120px; margin: 0 auto; padding: 20px 20px 64px; }
+main.esperando { opacity: .5; }
 .titulo { margin-bottom: 20px; }
 .titulo h1 { font-size: 24px; line-height: 1.25; letter-spacing: -.01em; }
 .titulo p { margin-top: 4px; color: var(--mudo); max-width: 70ch; }
@@ -63,6 +74,8 @@ section > h2 + div { margin-top: 12px; }
 .numero dd.ref { font-weight: 400; line-height: 1.5; font-size: 13px; color: var(--mudo); margin-top: 6px; }
 .numero .ref b { font-weight: 700; }
 .sobe { color: var(--bom); } .desce { color: var(--ruim); }
+.sinal { font-size: 11px; } .sinal.bom { color: var(--bom); } .sinal.ruim { color: var(--ruim); }
+.espaco { margin-top: 12px; }
 .nota { font-size: 13px; color: var(--mudo); margin-top: 10px; max-width: 80ch; }
 .alerta { background: var(--alerta-fundo); color: var(--alerta-tinta); border-radius: 10px; padding: 12px 14px; font-size: 14px; margin-top: 12px; }
 .alerta b { font-weight: 700; }
@@ -83,6 +96,11 @@ th { font-weight: 600; color: var(--mudo); }
 th:first-child, td:first-child { text-align: left; padding-left: 0; }
 table.textos :is(th, td):nth-child(2) { text-align: left; }
 table.textos td:nth-child(-n+2) { white-space: normal; overflow-wrap: anywhere; min-width: 130px; }
+table.eventos td.nome { white-space: normal; min-width: 200px; color: var(--tinta); font-weight: 500; }
+table.eventos td.nome small { display: block; font-weight: 400; color: var(--mudo); font-size: 12px; max-width: 60ch; }
+table.eventos tr.grupo th { text-align: left; color: var(--mudo); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding: 16px 0 6px; }
+table.eventos tr.grupo:first-child th { padding-top: 4px; }
+table.eventos td:not(.nome) { font-size: 14px; color: var(--tinta); vertical-align: top; }
 table.calor td:not(:first-child):not(.seco) { text-align: center; border: 2px solid var(--cartao); border-radius: 6px; }
 table.calor th:not(:first-child) { text-align: center; }
 
@@ -114,7 +132,7 @@ table.calor th:not(:first-child) { text-align: center; }
   .agora { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {
-  main { padding: 16px 14px 48px; }
+  main { padding: 16px 14px 48px; } #barra { padding: 12px 14px 0; } #barra .chave { margin-left: 0; }
   .faixa { padding: 12px 14px 4px; gap: 10px; } #abas { padding: 0 6px; }
   .cartao { padding: 14px 12px; } .numero dd { font-size: 26px; }
   .agora { padding: 18px; } .agora dl { gap: 16px 24px; } .agora dl > div { flex: 1 1 120px; } .agora .principal { flex-basis: 100%; }
