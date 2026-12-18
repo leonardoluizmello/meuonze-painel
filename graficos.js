@@ -118,7 +118,7 @@ export function calor(linhasDados, dias) {
     const p = razao(v, l.cadastros), f = Math.min(1, p / 60)
     return `<td style="background:color-mix(in oklab, var(--atual) ${Math.round(f * 85)}%, var(--cartao));color:${f > .75 ? '#fff' : 'var(--tinta)'}" data-dica="${esc(`Cadastros de ${dataBR(l.data)}\n${num(v)} de ${num(l.cadastros)} voltaram ${n} ${n === 1 ? 'dia' : 'dias'} depois`)}">${pct(p)}</td>`
   }
-  return `<div class="rola"><table class="calor"><thead><tr><th scope="col">Dia do cadastro</th><th scope="col">Cadastros</th>${dias.map(n => `<th scope="col">${n} ${n === 1 ? 'dia' : 'dias'} depois</th>`).join('')}</tr></thead><tbody>${usa.map(l => `<tr><td>Dia ${l.dia}, ${dataBR(l.data)}</td><td class="seco">${num(l.cadastros)}</td>${dias.map(n => cel(l, n)).join('')}</tr>`).join('')}</tbody></table></div>`
+  return `<div class="rola"><table class="calor"><thead><tr><th scope="col">Dia do cadastro</th><th scope="col">Cadastros</th>${dias.map(n => `<th scope="col">${n} ${n === 1 ? 'dia' : 'dias'} depois</th>`).join('')}</tr></thead><tbody>${usa.map(l => `<tr><td>${l.dia >= 1 ? `Dia ${l.dia}, ` : ''}${dataBR(l.data)}</td><td class="seco">${num(l.cadastros)}</td>${dias.map(n => cel(l, n)).join('')}</tr>`).join('')}</tbody></table></div>`
 }
 
 export const dataBR = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7)

@@ -1,4 +1,6 @@
 // Números INVENTADOS, só pra mostrar como o painel fica. Nada aqui veio do app.
+import { LANCAMENTO } from './config.js'
+
 const HORA = 3600000, DIA = 24 * HORA, MIN = 60000, DIA1 = '2026-12-15'
 const meiaNoite = iso => Date.parse(`${iso}T03:00:00Z`)          // meia-noite de Brasília
 const iso = ms => new Date(ms - 3 * HORA).toISOString().slice(0, 10)
@@ -27,12 +29,22 @@ const taxa = (linhas, n) => {
   return base ? Math.round(1000 * usa.reduce((s, l) => s + l.voltaram[n], 0) / base) / 10 : null
 }
 
-/** O período pedido, com o mesmo trecho de agosto quando ele começa no dia 1 ou depois. */
+const lancado = hoje => !!LANCAMENTO && LANCAMENTO <= hoje
+/** Um dia de agora: antes do lançamento oficial pouca gente e sem pico; dele em diante, a curva de um lançamento. */
+function diaDeAgora(data, hoje, parte) {
+  if (lancado(hoje) && data >= LANCAMENTO) return umDia(LANCAMENTO, dias(LANCAMENTO, data), 420, 7, parte)
+  const i = dias(DIA1, data)
+  return { ...umDia(DIA1, 0, 44 * onda(i + 2), 1e9, parte), data, dia: lancado(hoje) ? dias(LANCAMENTO, data) + 1 : null }
+}
+const agostoNoDia = data => umDia('2026-08-18', dias(LANCAMENTO, data), 300, 5)
+
+/** O período pedido, com o mesmo trecho de agosto quando ele começa no lançamento oficial ou depois. */
 function periodo(f) {
   const n = dias(f.de, f.ate) + 1, hojeParte = f.ate === f.hoje ? Math.max(.08, (Date.now() - meiaNoite(f.hoje)) / DIA) : 1
   const mais = f.todos ? 1.35 : 1
-  const atual = trecho(DIA1, f.de, n, 420, 7, hojeParte).map(x => ({ ...x, ativos: Math.round(x.ativos * mais), ligas: Math.round(x.ligas * mais) }))
-  const antes = f.de >= DIA1 ? trecho('2026-08-18', iso(meiaNoite('2026-08-18') + dias(DIA1, f.de) * DIA), n, 300, 5, hojeParte) : null
+  const atual = Array.from({ length: n }, (_, k) => diaDeAgora(iso(meiaNoite(f.de) + k * DIA), f.hoje, k === n - 1 ? hojeParte : 1))
+    .map(x => ({ ...x, ativos: Math.round(x.ativos * mais), ligas: Math.round(x.ligas * mais) }))
+  const antes = lancado(f.hoje) && f.de >= LANCAMENTO ? trecho('2026-08-18', iso(meiaNoite('2026-08-18') + dias(LANCAMENTO, f.de) * DIA), n, 300, 5, hojeParte) : null
   const fechados = dias(f.de, f.hoje)
   const ret = volta(atual, fechados), retAntes = antes ? volta(antes, 99) : []
   const lado = (c, r, convite, comp) => {
@@ -46,11 +58,11 @@ function periodo(f) {
   }
   return { n, atual, antes, ret, retAntes, a: lado(atual, ret, 31.4), b: antes ? lado(antes, retAntes, 21.7, ret) : null, hojeParte }
 }
-const publico = f => ({ de: f.de, ate: f.ate, base: f.todos ? 'todos' : 'novos', dia1: DIA1, hoje: f.hoje, dias: dias(f.de, f.ate) + 1, lancamento: f.de === DIA1 && f.ate === f.hoje, espelho: f.de >= DIA1 })
+const publico = f => ({ de: f.de, ate: f.ate, base: f.todos ? 'todos' : 'novos', dia1: DIA1, hoje: f.hoje, dias: dias(f.de, f.ate) + 1, lancamento: LANCAMENTO, lancado: lancado(f.hoje), espelho: lancado(f.hoje) && f.de >= LANCAMENTO })
 const perfil = h => Math.max(.2, Math.sin((h - 5) / 24 * Math.PI) ** 2 * 2.2)   // a forma de um dia: fraco de madrugada, forte à noite
 const hoje = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
 const padrao = () => ({ de: DIA1, ate: hoje(), todos: false, hoje: hoje(), dia1: DIA1 })
-const diaDoLancamento = () => dias(DIA1, hoje()) + 1
+const diaDoLancamento = () => lancado(hoje()) ? dias(LANCAMENTO, hoje()) + 1 : null
 
 export const exemplo = {
   resumo(f) {
@@ -67,7 +79,7 @@ export const exemplo = {
         por_hora: Array.from({ length: 24 }, (_, i) => ({ hora: new Date(h0 - (23 - i) * HORA).toISOString(), ativos: Math.round((70 + 60 * Math.sin(i / 3.5) + 3 * i) * mais), cadastros: Math.round(4 + 3 * Math.sin(i / 3.5)) })),
       },
       periodo: p.a, anterior: p.b,
-      serie: { por: umSo ? 'hora' : 'dia', pontos: umSo ? horas : p.atual, anterior: umSo || !p.antes ? [] : p.antes.map(x => x.cadastros) },
+      serie: { por: umSo ? 'hora' : 'dia', pontos: umSo ? horas : p.atual, anterior: umSo || !lancado(f.hoje) || f.ate < LANCAMENTO ? [] : p.atual.map(x => x.data < LANCAMENTO ? null : agostoNoDia(x.data).cadastros) },
     }
   },
   eventos(f) {
@@ -110,8 +122,10 @@ export const exemplo = {
     }
   },
   comparacao() {
-    const p = periodo(padrao())
-    return { dia: diaDoLancamento(), atual: p.a, anterior: p.b, curvas: { atual: p.atual.slice(-30), anterior: trecho('2026-08-18', '2026-08-18', 30, 300, 5) } }
+    const base = { dia: diaDoLancamento(), lancado: lancado(hoje()), lancamento: LANCAMENTO, dia1: DIA1 }, agosto = trecho('2026-08-18', '2026-08-18', 30, 300, 5)
+    if (!base.lancado) return { ...base, atual: null, anterior: null, curvas: { atual: [], anterior: agosto } }
+    const p = periodo({ ...padrao(), de: LANCAMENTO })
+    return { ...base, atual: p.a, anterior: p.b, curvas: { atual: p.atual.slice(-30), anterior: agosto } }
   },
   servidor() {
     const m0 = Math.floor(Date.now() / MIN) * MIN - 2 * MIN, h0 = Math.floor(Date.now() / HORA) * HORA
@@ -140,7 +154,7 @@ export const exemplo = {
     return {
       ligado: true, no_site_30min: 212, filtro: publico(f), dias_fechados: fechados, de: at[0].data, ate: at.at(-1).data,
       total: { atual: { visitantes: v, novos: q(.91), visitas: q(1.58) }, anterior: an ? { visitantes: w, novos: r(.89), visitas: r(1.44) } : null },
-      curvas: { atual: at, anterior: an ? (f.de === DIA1 ? trecho('2026-08-18', '2026-08-18', 30, 300, 5) : an) : [] },
+      curvas: { atual: at, anterior: an ? (f.de === LANCAMENTO ? trecho('2026-08-18', '2026-08-18', 30, 300, 5) : an) : [] },
       canais: pares(['nome', 'atual', 'anterior'], [['Paid Social', q(.54), r(.76)], ['Direct', q(.2), r(.12)], ['Organic Social', q(.16), r(.05)], ['Organic Search', q(.07), r(.05)], ['Organic Video', q(.03), r(.02)]]),
       aparelhos: pares(['nome', 'atual', 'anterior'], [['mobile', q(.87), r(.9)], ['desktop', q(.12), r(.09)], ['tablet', q(.01), r(.01)]]),
       campanhas: pares(['origem', 'campanha', 'visitas', 'visitantes'], [['instagram / paid', 'exemplo-lancamento', q(.46), q(.37)], ['(direct) / (none)', '(direct)', q(.3), q(.2)], ['instagram / social', 'exemplo-bio', q(.18), q(.14)], ['google / organic', '(organic)', q(.1), q(.07)]]),

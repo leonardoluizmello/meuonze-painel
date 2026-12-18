@@ -15,7 +15,13 @@ Página estática de acompanhamento, publicada no GitHub Pages. Ela não guarda 
 
 No alto de cada página: Hoje, Ontem, 7 dias, Desde o lançamento ou duas datas. A caixa "Só contas criadas desde o dia 1" vem marcada e deixa de fora as contas antigas; agosto aparece só como comparação. O filtro fica no endereço, então o link copiado abre no mesmo recorte.
 
+## Lançamento oficial
+
+As contas contam desde o corte (15/12). A comparação com agosto só começa no dia do lançamento oficial, que fica em `config.js`: enquanto estiver `null`, o painel mostra "Pré-lançamento" e não compara. No dia, troque o `null` pela data (`'2026-12-19'`). Para ver antes como fica, abra a página com `?lancamento=2026-12-19` no endereço.
+
 ## Arquivos
+
+- `config.js`: o dia do lançamento oficial
 
 - `paginas.js`: o conteúdo de cada página
 - `graficos.js`: os gráficos

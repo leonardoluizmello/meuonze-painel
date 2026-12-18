@@ -1,6 +1,7 @@
 // Painel de acompanhamento do Meu Onze. Página estática: os números vêm do app a cada abertura e não ficam guardados aqui.
 import { esc, dataBR, ligarDicas } from './graficos.js'
 import { PAGINAS, alerta } from './paginas.js'
+import { LANCAMENTO } from './config.js'
 
 const ENDERECOS = { producao: 'https://www.meuonze.app.br', homolog: 'https://meuonze-homolog.up.railway.app', local: 'http://127.0.0.1:8931' }
 const pedido = new URLSearchParams(location.search).get('ambiente')
@@ -12,7 +13,7 @@ const PRIMEIRO_DIA = '2026-07-01', MAX_DIAS = 120
 const $ = s => document.querySelector(s)
 const tela = $('#tela'), barra = $('#barra')
 let passe = null, exemplo = null, aberta = null, naBarra = null, vez = 0, lido = 0
-let dia1 = '2026-12-15'   // o dia 1 do lançamento de agora; o app confirma a cada leitura
+let dia1 = '2026-12-15'   // o corte: só contas criadas deste dia em diante; o app confirma a cada leitura
 try { passe = localStorage.getItem(GUARDA) } catch { /* navegador sem armazenamento: pede a senha a cada visita */ }
 
 class Saiu extends Error {}
@@ -27,18 +28,19 @@ const entre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000)
 function lerEndereco() {
   const [caminho, q = ''] = location.hash.slice(2).split('?')
   const s = new URLSearchParams(q)
-  const hoje = hojeBR(), todos = s.get('base') === 'todos'
+  const hoje = hojeBR(), todos = s.get('base') === 'todos', lancado = !!LANCAMENTO && LANCAMENTO <= hoje
   let p = s.get('p'), de, ate = hoje
   if (p === 'hoje') de = hoje
   else if (p === 'ontem') de = ate = somaDias(hoje, -1)
   else if (p === '7d') de = somaDias(hoje, -6)
   else if (DATA.test(s.get('de') ?? '') && DATA.test(s.get('ate') ?? '') && s.get('de') <= s.get('ate') && s.get('ate') <= hoje
     && s.get('de') >= PRIMEIRO_DIA && entre(s.get('de'), s.get('ate')) < MAX_DIAS) { p = null; de = s.get('de'); ate = s.get('ate') }
+  else if (p === 'oficial' && lancado) de = LANCAMENTO
   else { p = 'lanc'; de = dia1 <= hoje ? dia1 : hoje }
-  // contas novas não existem antes do dia 1: começar nele mantém a comparação com agosto
+  // contas novas não existem antes do corte
   if (!todos && de < dia1 && dia1 <= ate) de = dia1
   if (entre(de, ate) >= MAX_DIAS) de = somaDias(ate, -(MAX_DIAS - 1))
-  return { pagina: Object.hasOwn(PAGINAS, caminho) ? caminho : 'inicio', f: { p, de, ate, todos, hoje, dia1 } }
+  return { pagina: Object.hasOwn(PAGINAS, caminho) ? caminho : 'inicio', f: { p, de, ate, todos, hoje, dia1, lanc: LANCAMENTO, lancado } }
 }
 
 function endereco(pagina, { p, de, ate, todos }) {
@@ -55,7 +57,7 @@ function desenharBarra(pagina, f) {
   if (barra.hidden || chave === naBarra) return
   naBarra = chave
   const preset = (p, nome) => `<a href="${endereco(pagina, { ...f, p })}"${f.p === p ? ' aria-current="true"' : ''}>${nome}</a>`
-  barra.innerHTML = `<div class="presets" role="group" aria-label="Período">${preset('hoje', 'Hoje')}${preset('ontem', 'Ontem')}${preset('7d', '7 dias')}${preset('lanc', 'Desde o lançamento')}</div>
+  barra.innerHTML = `<div class="presets" role="group" aria-label="Período">${preset('hoje', 'Hoje')}${preset('ontem', 'Ontem')}${preset('7d', '7 dias')}${preset('lanc', `Desde ${dataBR(f.dia1)}`)}${f.lancado && f.lanc !== f.dia1 ? preset('oficial', 'Desde o lançamento') : ''}</div>
     <label>De <input type="date" name="de" value="${f.de}" min="${f.todos ? PRIMEIRO_DIA : f.dia1}" max="${f.hoje}"></label>
     <label>Até <input type="date" name="ate" value="${f.ate}" min="${f.todos ? PRIMEIRO_DIA : f.dia1}" max="${f.hoje}"></label>
     <label class="chave"><input type="checkbox" name="novos"${f.todos ? '' : ' checked'}> Só contas criadas desde ${dataBR(f.dia1)}</label>`
@@ -75,8 +77,9 @@ barra.addEventListener('change', ev => {
 
 async function ler(rota, f) {
   if (exemplo) return exemplo[rota](f ?? undefined)
-  const q = f ? `?de=${f.de}&ate=${f.ate}&base=${f.todos ? 'todos' : 'novos'}` : ''
-  const r = await fetch(`${API}/${rota}${q}`, { headers: { 'X-Painel-Token': passe }, cache: 'no-store', signal: AbortSignal.timeout(25000) })
+  const q = new URLSearchParams(f ? { de: f.de, ate: f.ate, base: f.todos ? 'todos' : 'novos' } : {})
+  if (LANCAMENTO) q.set('lanc', LANCAMENTO)   // o dia do lançamento oficial: é dele que sai a comparação com agosto
+  const r = await fetch(`${API}/${rota}${q.size ? `?${q}` : ''}`, { headers: { 'X-Painel-Token': passe }, cache: 'no-store', signal: AbortSignal.timeout(25000) })
   if (r.status === 401) throw new Saiu()
   if (!r.ok) throw new Error(`resposta ${r.status}`)
   return r.json()
@@ -102,7 +105,9 @@ async function abrir() {
   } else if (trocou) estado('Carregando o período…')
   tela.classList.toggle('esperando', trocou && !trocouPagina)
   try {
-    const dados = await Promise.all(p.rotas.map(r => ler(r, p.filtro ? f : null)))
+    // página sem filtro: depois do lançamento oficial lê desde ele (é o que alinha as curvas com agosto)
+    const semFiltro = f.lancado ? { ...f, de: f.lanc, ate: f.hoje, todos: false } : null
+    const dados = await Promise.all(p.rotas.map(r => ler(r, p.filtro ? f : semFiltro)))
     if (minha !== vez) return
     const novoDia1 = dados.find(d => d?.filtro?.dia1)?.filtro.dia1
     const abertos = trocou ? [] : [...tela.querySelectorAll('details')].map(d => d.open)

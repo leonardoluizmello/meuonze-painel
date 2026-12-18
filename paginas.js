@@ -60,19 +60,20 @@ function semVisitas(v) {
 
 /** "15/12 a 18/12, só contas criadas desde 15/12" */
 const quando = f => `${f.de === f.ate ? dataBR(f.de) : `${dataBR(f.de)} a ${dataBR(f.ate)}`}, ${f.todos ? 'todas as contas' : `só contas criadas desde ${dataBR(f.dia1)}`}`
-const semAgosto = f => f.de < f.dia1 ? nota(`Sem comparação com agosto: o período começa antes de ${dataBR(f.dia1)}, o dia 1 deste lançamento.`) : ''
+const semAgosto = f => !f.lancado ? nota('Sem comparação com agosto por enquanto: ela começa no dia do lançamento oficial.')
+  : f.de < f.lanc ? nota(`Os totais deste período não têm comparação com agosto porque ele começa antes do lançamento oficial (${dataBR(f.lanc)}). Para comparar, escolha "Desde o lançamento".`) : ''
 
 /** A série do período (por dia ou por hora) em colunas, com a marca de agosto quando houver. */
 function serie(titulo, texto, s, campo, nome, { largo = false, comRef = false } = {}) {
   const porHora = s.por === 'hora'
   const pts = s.pontos.map((p, i) => ({
-    x: porHora ? horaBR(p.hora) : dataBR(p.data), titulo: porHora ? horaBR(p.hora) : `${dataBR(p.data)} (dia ${p.dia})`,
+    x: porHora ? horaBR(p.hora) : dataBR(p.data), titulo: porHora ? horaBR(p.hora) : `${dataBR(p.data)}${p.dia >= 1 ? ` (dia ${p.dia} do lançamento)` : ''}`,
     v: p[campo], ref: comRef ? s.anterior[i] : undefined,
   }))
-  const temRef = comRef && s.anterior.length > 0
+  const temRef = comRef && s.anterior.some(x => x != null)
   const chave = temRef ? `<div class="legenda"><span><i style="background:var(--atual)"></i>Agora</span><span><i style="background:var(--agosto)"></i>Agosto, no mesmo dia do lançamento</span></div>` : ''
   return cartao(titulo, texto, chave + colunas(pts, { nome, largo, altura: largo ? 240 : 200 }) +
-    verTabela([porHora ? 'Hora' : 'Dia', nome, ...(temRef ? ['Agosto'] : [])], pts.map(p => [p.x, num(p.v), ...(temRef ? [num(p.ref)] : [])])))
+    verTabela([porHora ? 'Hora' : 'Dia', nome, ...(temRef ? ['Agosto'] : [])], pts.map(p => [p.x, num(p.v), ...(temRef ? [p.ref == null ? '–' : num(p.ref)] : [])])))
 }
 
 const voltaD1 = r => numero('Voltam no dia seguinte', r.periodo.pct_volta_d1, { taxa: true, ref: r.anterior?.pct_volta_d1, vazio: 'Precisa de um dia fechado depois do cadastro' })
@@ -84,7 +85,9 @@ function inicio([r, v], f) {
   const horas = colunas(ag.por_hora.map(h => ({ x: horaBR(h.hora), titulo: horaBR(h.hora), v: h.ativos, extra: `Cadastros: ${num(h.cadastros)}` })), { nome: 'Pessoas', cor: '#c6f136', tinta: '#e6d9ff', altura: 130, eixo: false })
   const conta = f.todos ? 'Com conta' : 'Com conta nova'
   const umDia = r.serie.por === 'hora'
-  return cabeca(`Dia ${r.dia} do lançamento`, `Período: ${quando(f)}. A comparação é com agosto no mesmo trecho do lançamento (dia 1 em 18/08).`) +
+  const topo = r.dia ? cabeca(`Dia ${r.dia} do lançamento`, `Período: ${quando(f)}. ${f.de < f.lanc ? `O lançamento oficial foi em ${dataBR(f.lanc)}: a marca de agosto no gráfico vale do dia dele em diante.` : `A comparação é com agosto no mesmo trecho do lançamento (dia 1 em 18/08 lá e em ${dataBR(f.lanc)} agora).`}`)
+    : cabeca('Pré-lançamento', `Período: ${quando(f)}. O lançamento oficial ${f.lanc ? `está marcado para ${dataBR(f.lanc)}` : 'ainda não aconteceu'}; a comparação com agosto começa no dia dele.`)
+  return topo +
     `<div class="agora"><dl>
       <div class="principal"><dt>Pessoas online agora</dt><dd>${num(ag.online)}</dd><dd class="sub">${ag.jogo_ao_vivo ? 'Tem jogo ao vivo' : `${conta}, nos últimos 5 minutos`}</dd></div>
       <div><dt>Cadastros hoje</dt><dd>${num(ag.cadastros_hoje)}</dd><dd class="sub">Ontem, até esta hora: ${num(ag.cadastros_ontem_ate_agora)}</dd></div>
@@ -278,10 +281,17 @@ const dupla = (titulo, texto, c, campo, dias) => linhas(titulo, texto, [{ ...AGO
 const janela = dia => dia <= 8 ? 10 : dia <= 16 ? 20 : 30
 
 function comparacao([c, v]) {
+  if (!c.lancado) {
+    const agosto = (titulo, texto, campo) => linhas(titulo, texto, [{ ...AGOSTO, pontos: pontos(c.curvas.anterior, campo, 30) }], 30)
+    return cabeca('Agosto x agora', `O lançamento oficial ${c.lancamento ? `está marcado para ${dataBR(c.lancamento)}` : 'ainda não aconteceu'}. A comparação dia a dia começa nele, alinhada pelo dia 1 de cada lançamento. Até lá, as contas criadas desde ${dataBR(c.dia1)} aparecem nas outras páginas.`) +
+      secao('O que agosto fez nos primeiros 30 dias', 'A referência para quando o lançamento começar. Dia 1 = 18/08.', lado([
+        agosto('Cadastros por dia em agosto', '', 'cadastros'), agosto('Pessoas que usaram por dia em agosto', 'Só contas criadas desde 18/08', 'ativos')])) +
+      nota('Em agosto o time vinha do draft; agora é por orçamento, no Brasileirão.')
+  }
   const dias = janela(c.dia), a = c.atual, b = c.anterior
   const soma = l => l.map(x => ({ dia: x.dia, cadastros: l.filter(y => y.dia <= x.dia).reduce((s, y) => s + y.cadastros, 0) }))
   const temVisitas = !!v.curvas?.atual.length
-  return cabeca('Agosto x agora', `Os dois lançamentos dia a dia, alinhados pelo dia 1 (18/08 e 15/12). Hoje é o dia ${c.dia} e ainda não acabou: o último ponto de agora vai crescer. Esta página é só comparação e não usa o filtro de período.`) +
+  return cabeca('Agosto x agora', `Os dois lançamentos dia a dia, alinhados pelo dia 1 (18/08 e ${dataBR(c.lancamento)}). Hoje é o dia ${c.dia} e ainda não acabou: o último ponto de agora vai crescer. Esta página é só comparação e não usa o filtro de período.`) +
     lado([dupla('Cadastros por dia', '', c.curvas, 'cadastros', dias),
       dupla('Cadastros somados', 'Total desde o dia 1', { atual: soma(c.curvas.atual), anterior: soma(c.curvas.anterior) }, 'cadastros', dias),
       dupla('Pessoas que usaram por dia', 'Só contas de cada lançamento', c.curvas, 'ativos', dias),
@@ -290,7 +300,7 @@ function comparacao([c, v]) {
     secao('', '', cartao('Lado a lado', `Até o mesmo momento do dia ${c.dia}`, tabela(['', 'Agosto', 'Agora'], [
       ['Cadastros', num(b.cadastros), num(a.cadastros)], ['Ligas com amigos', num(b.ligas), num(a.ligas)], ['Convites aceitos', num(b.convites), num(a.convites)],
       ['Entram por convite', pct(b.pct_convite), pct(a.pct_convite)], ['Voltam no dia seguinte', pct(b.pct_volta_d1), pct(a.pct_volta_d1)]]))) +
-    nota('Em agosto o time vinha do draft; agora é por orçamento, no Brasileirão. Contas excluídas depois não entram em nenhum dos dois.')
+    nota(`Em agosto o time vinha do draft; agora é por orçamento, no Brasileirão. Contas excluídas depois não entram em nenhum dos dois.${c.dia1 < c.lancamento ? ` Em "agora", quem criou a conta entre ${dataBR(c.dia1)} e o lançamento conta no que fez depois dele, mas não nos cadastros.` : ''}`)
 }
 
 // `filtro: false` = a página ignora o período escolhido; `cada` = segundos entre uma leitura e outra
